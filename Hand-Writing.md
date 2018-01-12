@@ -1,0 +1,1 @@
+http://yuhao.im/files/Zhang_CNNChar.pdf
