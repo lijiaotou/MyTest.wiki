@@ -2,6 +2,7 @@ Welcome to the MyTest wiki!
 
 I am working on 
 
+
 import os
 import random
 import tensorflow as tf
@@ -75,14 +76,6 @@ def get_batches(image_names, label_list):
     print ("created input pipeline")
     return image_batch, label_batch
 
-def compute_accuracy(v_xs, v_ys):
-    global prediction
-    y_pre = sess.run(prediction, feed_dict={xs: v_xs, keep_prob: 1})
-    correct_prediction = tf.equal(tf.argmax(y_pre,1), tf.argmax(v_ys,1))
-    accuracy = tf.reduce_mean(tf.cast(correct_prediction, tf.float32))
-    result = sess.run(accuracy, feed_dict={xs: v_xs, ys: v_ys, keep_prob: 1})
-    return result
-
 def weight_variable(shape):
     initial = tf.truncated_normal(shape, stddev = 0.1)
     return tf.Variable(initial)
@@ -101,7 +94,8 @@ def max_pool_2x2(x):
     return tf.nn.max_pool(x, ksize=[1,2,2,1], strides =  [1, 2, 2,1], padding='SAME')
 
 
-def model(images, labels):
+def model(images, labels, keep_prob):
+	
     # conv 1 layer ## input 64 * 64
     #conv = slim.conv2d(images, 64, [3, 3], 1, padding='SAME', scope='conv')
     #pooling = slim.max_pool2d(conv, [2, 2], [2, 2], padding='SAME')
@@ -123,18 +117,18 @@ def model(images, labels):
     h_pool3 = max_pool_2x2(h_conv3)  # output size 8* 8 *256
 
      # func1 layer ##
-    #flatten = slim.flatten(pooling)
+    #flatten = slim.flatten(h_pool3)
     #fc = slim.fully_connected(flatten, 1024, activation_fn=tf.nn.tanh, scope='fc')
-    W_fc1 = weight_variable([8 * 8 * 256, 8192])
-    b_fc1 = bias_variable([8192])
+    W_fc1 = weight_variable([8 * 8 * 256, 1024])
+    b_fc1 = bias_variable([1024])
     # [n_samples, 8, 8, 256] ->> [n_samples, 8*8*256]
-    h_pool2_flat = tf.reshape(h_pool3, [-1, 8 * 8 * 256])
-    h_fc1 = tf.nn.relu(tf.matmul(h_pool2_flat, W_fc1) + b_fc1)
-    h_fc1_drop = tf.nn.dropout(h_fc1, 0.5)
+    h_pool3_flat = tf.reshape(h_pool3, [-1, 8 * 8 * 256])
+    h_fc1 = tf.nn.relu(tf.matmul(h_pool3_flat, W_fc1) + b_fc1)
+    h_fc1_drop = tf.nn.dropout(h_fc1, keep_prob)
 
     # func2 layer ##
     #logits = slim.fully_connected(fc, char_size, activation_fn=None, scope='output_logit')
-    W_fc2 = weight_variable([8192, char_size])
+    W_fc2 = weight_variable([1024, char_size])
     b_fc2 = bias_variable([char_size])
     prediction = tf.nn.softmax(tf.matmul(h_fc1_drop, W_fc2) + b_fc2)
 
@@ -147,10 +141,16 @@ def model(images, labels):
     global_step = tf.get_variable("step", [], initializer=tf.constant_initializer(0.0), trainable=False)
 
     #train_op = tf.train.GradientDescentOptimizer(learning_rate=learning_rate).minimize(loss, global_step=global_step)
-    train_op = tf.train.AdamOptimizer(1e-4).minimize(loss, global_step=global_step)
+	
+	rate = tf.train.exponential_decay(2e-4, global_step, decay_steps=2000, decay_rate=0.97, staircase=True)
+    train_op = tf.train.AdamOptimizer(learning_rate=rate).minimize(loss, global_step=global_step)
     probabilities = tf.nn.softmax(prediction)
     pred = tf.identity(probabilities, name='prediction')
-
+	
+    tf.summary.scalar('loss', loss)
+    tf.summary.scalar('accuracy', accuracy)
+    merged_summary_op = tf.summary.merge_all()
+	
     return loss, accuracy, global_step, train_op, pred
 
 def modelDemo(images, labels):
@@ -181,12 +181,13 @@ def train():
 
     image_x = tf.placeholder(dtype=tf.float32, shape=[None, 64, 64, 1], name='input_image')
     label_y = tf.placeholder(dtype=tf.int64, shape=[None], name='label_batch')
-
+    keep_prob = tf.placeholder(dtype=tf.float32, shape=[], name='keep_prob')
+	
     config = tf.ConfigProto()
     config.gpu_options.allow_growth = True
     print ("== start training ==")
     with tf.Session(config = config) as sess:
-        loss, accuracy, global_step, train_op, pred = model(image_x, label_y)
+        loss, accuracy, global_step, train_op, pred = model(image_x, label_y, keep_prob)
         sess.run(tf.global_variables_initializer())
         coord = tf.train.Coordinator()
         threads = tf.train.start_queue_runners(coord = coord)
@@ -195,7 +196,7 @@ def train():
         while epoch in range(Epochs):
             for steps in range(20000):
                 train_x_batch, train_y_batch = sess.run([train_data_x, train_data_y])
-                _, loss_value, step = sess.run([train_op, loss, global_step], feed_dict={image_x: train_x_batch, label_y: train_y_batch})
+                _, loss_value, step = sess.run([train_op, loss, global_step], feed_dict={image_x: train_x_batch, label_y: train_y_batch, keep_prob:0.5})
                 if step % 10 == 0:
                     print ("step :", step, "loss is:", loss_value)
                 
